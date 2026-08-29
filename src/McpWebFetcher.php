@@ -174,13 +174,23 @@ class McpWebFetcher implements WebFetcherInterface
         if (!is_array($source) || !is_array($source['args'] ?? null)) {
             return '';
         }
-        foreach ($source['args'] as $arg) {
-            if (!is_string($arg) || !str_starts_with($arg, '--user-data-dir=')) {
+        foreach ($source['args'] as $index => $arg) {
+            if ($arg === '--user-data-dir') {
+                $dir = $source['args'][$index + 1] ?? '';
+            } elseif (is_string($arg) && str_starts_with($arg, '--user-data-dir=')) {
+                $dir = substr($arg, strlen('--user-data-dir='));
+            } else {
                 continue;
             }
-            $dir = substr($arg, strlen('--user-data-dir='));
+            if (!is_string($dir) || $dir === '') {
+                return '';
+            }
+            $dir = Path::tilde($dir);
+            if (!Path::isAbsolute($dir) && is_string($source['cwd'] ?? null) && $source['cwd'] !== '') {
+                $dir = $source['cwd'] . '/' . $dir;
+            }
 
-            return $dir === '' ? '' : Path::absolute($dir);
+            return Path::absolute($dir);
         }
 
         return '';
@@ -194,17 +204,31 @@ class McpWebFetcher implements WebFetcherInterface
             return null;
         }
 
-        $args = [
-            '--headless',
-            '--isolated',
-            '--storage-state=' . $this->stateFile(),
-        ];
+        // Keep launcher arguments (e.g. node server.js) ahead of Playwright options.
+        $args = [];
+        $skipValue = false;
         foreach (is_array($parameters['args'] ?? null) ? $parameters['args'] : [] as $arg) {
-            if (is_string($arg) && !str_starts_with($arg, '--user-data-dir')) {
-                $args[] = $arg;
+            if ($skipValue || !is_string($arg)) {
+                $skipValue = false;
+                continue;
             }
+            if ($arg === '--user-data-dir' || $arg === '--storage-state') {
+                $skipValue = true;
+                continue;
+            }
+            if (str_starts_with($arg, '--user-data-dir=') || str_starts_with($arg, '--storage-state=')
+                || $arg === '--headless' || $arg === '--isolated') {
+                continue;
+            }
+            $args[] = $arg;
         }
+        $args[] = '--headless';
+        $args[] = '--isolated';
+        $args[] = '--storage-state=' . $this->stateFile();
         $entry = ['command' => $command, 'args' => $args];
+        if (is_string($parameters['cwd'] ?? null) && $parameters['cwd'] !== '') {
+            $entry['cwd'] = $parameters['cwd'];
+        }
         if (isset($parameters['env']) && is_array($parameters['env']) && $parameters['env'] !== []) {
             $entry['env'] = $parameters['env'];
         }

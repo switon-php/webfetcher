@@ -200,9 +200,15 @@ class McpWebFetcherTest extends TestCase
         $client->expects($this->once())->method('callTool')->willReturn("### Result\n{\"status\":200,\"headers\":{},\"body\":\"ok\"}\n");
         $headed = $this->createMock(ClientInterface::class);
         $headed->expects($this->once())->method('serverParameters')->willReturn([
-            'command' => 'playwright-mcp',
+            'command' => 'node',
+            'cwd' => '/tmp/demo',
             'args' => [
-                '--user-data-dir=/tmp/profile',
+                'server.js',
+                '--user-data-dir', '/tmp/profile',
+                '--storage-state=old.json',
+                '--storage-state', 'another.json',
+                '--isolated',
+                '--headless',
                 '--proxy-server=http://127.0.0.1:9',
             ],
             'env' => ['PLAYWRIGHT_BROWSERS_PATH' => '0'],
@@ -220,14 +226,14 @@ class McpWebFetcherTest extends TestCase
         $clients->expects($this->once())->method('add')->with(
             'playwright-webfetcher',
             $this->callback(function (array $entry): bool {
-                return $entry['command'] === 'playwright-mcp'
+                return $entry['command'] === 'node'
+                    && $entry['cwd'] === '/tmp/demo'
                     && $entry['env'] === ['PLAYWRIGHT_BROWSERS_PATH' => '0']
-                    && $entry['args'][0] === '--headless'
-                    && $entry['args'][1] === '--isolated'
-                    && str_starts_with($entry['args'][2], '--storage-state=')
-                    && $entry['args'][3] === '--proxy-server=http://127.0.0.1:9'
-                    && $entry['readTimeout'] === 120
-                    && !str_contains(implode(' ', $entry['args']), 'user-data-dir');
+                    && $entry['args'] === [
+                        'server.js', '--proxy-server=http://127.0.0.1:9', '--headless', '--isolated',
+                        '--storage-state=' . sys_get_temp_dir() . '/switon-webfetcher-no-state.json',
+                    ]
+                    && $entry['readTimeout'] === 120;
             }),
         );
 
@@ -263,6 +269,8 @@ class McpWebFetcherTest extends TestCase
                 'command' => 'playwright-mcp',
                 'args' => ['--user-data-dir=' . $dir],
             ]);
+            $split = $this->profileFetcher(['args' => ['--user-data-dir', $dir]]);
+            self::assertTrue($split->open());
             $closed = $this->profileFetcher([
                 'command' => 'playwright-mcp',
                 'args' => ['--isolated'],

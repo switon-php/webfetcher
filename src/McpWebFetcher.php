@@ -26,6 +26,7 @@ use function json_decode;
 use function json_encode;
 use function mkdir;
 use function str_starts_with;
+use function strcasecmp;
 use function strpos;
 use function strtoupper;
 use function substr;
@@ -333,7 +334,15 @@ class McpWebFetcher implements WebFetcherInterface
         $timeout = $options[WebFetcherInterface::TIMEOUT] ?? null;
         $timeout = (is_int($timeout) || is_float($timeout)) && $timeout > 0 ? (float) $timeout : 30.0;
         $document = $origin === '' && strtoupper($method) === 'GET' && $body === null && $headers === [];
+        $referer = '';
+        foreach ($headers as $name => $value) {
+            if (strcasecmp($name, 'Referer') === 0) {
+                $referer = $value;
+                unset($headers[$name]);
+            }
+        }
         $request = json_encode([
+            'referer' => $referer,
             'url' => $url,
             'method' => $method,
             'headers' => $headers,
@@ -372,12 +381,8 @@ class McpWebFetcher implements WebFetcherInterface
                     };
                 }
                 await page2.goto(request.origin || 'about:blank', { timeout: request.timeout, waitUntil: 'domcontentloaded' });
-                const headers = { ...(request.headers || {}) };
-                const referer = headers.Referer || headers.referer || '';
-                delete headers.Referer;
-                delete headers.referer;
-                if (referer) {
-                    await page2.setExtraHTTPHeaders({ Referer: referer });
+                if (request.referer) {
+                    await page2.setExtraHTTPHeaders({ Referer: request.referer });
                 }
                 return await page2.evaluate(async ({ url, method, headers, body, timeout }) => {
                     const response = await fetch(url, {
@@ -393,7 +398,7 @@ class McpWebFetcher implements WebFetcherInterface
                 }, {
                     url: request.url,
                     method: request.method,
-                    headers,
+                    headers: request.headers,
                     body: request.body,
                     timeout: request.timeout,
                 });

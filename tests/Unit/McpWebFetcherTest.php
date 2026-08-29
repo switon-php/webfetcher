@@ -33,6 +33,14 @@ class McpWebFetcherTest extends TestCase
         );
     }
 
+    public function testRefererIsSeparatedFromFetchHeadersRegardlessOfCase(): void
+    {
+        $code = $this->script('/api', headers: ['REFERER' => 'https://example.com/', 'X-Page' => '2']);
+        $this->assertStringContainsString('"headers":{"X-Page":"2"}', $code);
+        $this->assertStringContainsString('"referer":"https:\/\/example.com\/"', $code);
+        $this->assertStringContainsString('"document":false', $code);
+    }
+
     public function testApiPathIsFetchedFromThePage(): void
     {
         $code = $this->script(

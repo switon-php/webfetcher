@@ -1,47 +1,53 @@
 # WebFetcher FAQ {#webfetcher-faq}
 
-Short answers for driver choice, Playwright setup, and failed fetches.
-
-> **Prerequisites:** [WebFetcher Package](README.md)
-
 ## Getting Started {#getting-started}
 
-### Which driver will my app use? {#which-driver}
+### Why did Chrome run when I configured Playwright? {#which-driver}
 
-`switon/cdp` selects headless Chrome. Without it, `switon/mcp-client` selects Playwright. Chrome wins when both are installed. See [Driver](README.md#driver).
+The provider checks for `switon/cdp` first. Installing a Playwright server does not override that choice. Check `engine` on a successful response and see [driver selection](README.md#driver).
 
-### How do I fetch one page? {#fetch-one-page}
+### Why did a JSON URL return HTML? {#fetch-one-page}
 
-Inject `Switon\Core\WebFetcherInterface` and call `fetch()`. A bare `GET` on the Playwright path returns the rendered DOM for HTML, and the response body for every other type. See [Quick Start](README.md#quick-start).
+A bare `GET` navigates to a document. Chrome may render JSON inside an HTML page. If you need the API response text, use an [in-page request](README.md#call-shape) with the site’s `origin`. A login or challenge page can also explain an unexpected response.
 
-### When do I pass `origin` or `ready`? {#origin-and-ready}
+### Why did adding a header change the response? {#bare-get}
 
-Pass `origin` when the URL is an API that should carry that site's cookies. Pass `ready` when a document must render before capture. `ready` does not apply to the in-page request. See [Call shape](README.md#call-shape).
+Even `Referer` makes the request run inside a page. The `ready` selector only applies to document navigation. Use [the call shape table](README.md#call-shape) to check the path.
 
 ## Playwright {#playwright}
 
-### How do I add the Playwright server? {#add-playwright}
+### Which server must be configured? {#add-playwright}
 
-Add the headed server named by `$server` (`playwright` by default). The headless id is that name plus `-webfetcher`. A fetch that finds that id missing copies the headed client's `command`, `env`, `readTimeout`, and other args, and launches the copy with `--headless`, `--isolated`, and `--storage-state=~/.switon/playwright/webfetcher.json`. `--user-data-dir` stays on the headed profile. An entry already stored under the derived id is kept. The copy is not written back to `~/.switon/mcp.yml`. `discover()` drops it, and the next fetch adds it again.
+The default visible server ID is `playwright`. The background ID is `playwright-webfetcher`. An existing background entry takes precedence. Otherwise the adapter derives an in-memory entry from the visible server’s command, arguments, working directory, environment and read timeout. A URL-only server has no command to copy.
 
-### What if the error names a different server id? {#custom-server-id}
+The derived entry is not written to `~/.switon/mcp.yml`. After client discovery clears it, a later fetch can recreate it. The server must support `browser_run_code_unsafe`.
 
-`Switon\WebFetcher\McpWebFetcher` reads its `server` property. The error's `mcp-client:add` command uses that id and still launches `@playwright/mcp`.
+### Why does Node report a bad option? {#launcher-options}
 
-### Does a persistent browser profile work? {#persistent-profile}
+Keep the launcher first, such as `node server.js`. The adapter appends Playwright options after the script or package name. It removes the visible profile and replaces any existing storage state. Both `--user-data-dir=/path` and `--user-data-dir /path` work, as do both forms of `--storage-state`.
 
-Yes. The headed `playwright` server keeps the profile. A fetch copies `storageState` to `~/.switon/playwright/webfetcher.json` while that window is open, and `playwright-webfetcher` reads the file. A later search uses the same file. See [Playwright login](README.md#playwright-login).
+### Why does the error mention a different ID? {#custom-server-id}
+
+The `server` setting on `Switon\WebFetcher\McpWebFetcher` names the visible server. The background ID appends `-webfetcher`. An error naming `catalog-webfetcher` therefore refers to the background entry for `catalog`.
+
+### Why did the account change or disappear between calls? {#persistent-profile}
+
+Check the driver first. CDP and Playwright use independent state. For Playwright, the default saved copy is `~/.switon/playwright/webfetcher.json`. A missing or invalid copy gives the fresh context empty state. A reported export failure stops the call but can leave the previous copy in place for later use with the browser closed. The site can also invalidate a login. See [state lifetimes](design.md#core-choice).
+
+### Why did Playwright report an unreadable result? {#unreadable-result}
+
+Check the tool output for a JSON object with a numeric `status` and a string `body`. The adapter accepts plain JSON or a `### Result` section with LF or CRLF line endings.
 
 ## Behavior {#behavior}
 
-### Why did a bare GET not send my headers? {#bare-get}
+### Why did the selector wait finish without the expected records? {#origin-and-ready}
 
-A bare `GET` is a document navigation only when headers, body, and `origin` are all empty. Any header, including `Referer`, switches the call to the in-page request.
+CDP can reach the end of the wait and return the current document without a match. Playwright can raise a selector timeout. Check the returned document before treating an empty extraction as a valid empty list.
 
-### What does `timeout` mean? {#timeout}
+### Why did the request exceed the configured timeout? {#timeout}
 
-Seconds for that call. On the Playwright path, a missing or non-positive value is 30 seconds. Chrome uses its own configured budget for a non-positive value.
+The timeout can apply separately to navigation and the next operation. A ten-second navigation budget followed by a ten-second selector wait can take nearly twenty seconds plus startup and transport overhead. See [timing and cancellation](README.md#timing).
 
-### Where do proxy and user agent go? {#proxy-and-user-agent}
+### Where do proxy and user agent settings belong? {#proxy-and-user-agent}
 
-They stay on `Switon\HttpClient\HttpClientInterface`. This package does not send curl options. Inject that client when the call should not use a browser.
+Configure the browser or its launcher for browser traffic. For ordinary curl requests use `Switon\HttpClient\HttpClientInterface`. The browser fetch options do not include per-call proxy or user agent settings.

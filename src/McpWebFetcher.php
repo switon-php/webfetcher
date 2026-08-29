@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Switon\WebFetcher;
 
+use Switon\Core\Attribute\AiEntry;
 use Switon\Core\Attribute\Autowired;
 use Switon\Core\Path;
 use Switon\Core\WebFetcherInterface;
@@ -36,18 +37,24 @@ use function trim;
 use const JSON_THROW_ON_ERROR;
 
 /**
- * Fetch through the Playwright MCP server.
+ * Browser reads through Playwright MCP. Each call owns a temporary context and page.
  *
- * Bound when `switon/cdp` is absent and `switon/mcp-client` is installed.
- * `$server` names the headed profile. The headless id is that name plus `-webfetcher`.
- * A fetch that finds that id missing copies the headed client's `command`, `args`, `env`,
- * and `readTimeout`, drops `--user-data-dir`, and launches `--headless` and `--isolated`.
- * A later `discover()` drops the copy. The next fetch adds it again.
- * Login stays in the headed profile. When that browser is open, a fetch asks it over MCP to write `storageState` to
- * `~/.switon/playwright/webfetcher.json` and leaves the window open. The headless browser
- * reads that file. A closed window is not started. A document whose type is HTML,
- * or has no type, is the rendered DOM. Any other type is the response body.
+ * Guidance: the context starts with saved browser state. Its changes are discarded
+ * when the call ends. The site's session can expire independently of the local copy.
+ *
+ * Road-signs:
+ * - browser fetch contract: WebFetcherInterface
+ * - MCP server registry and tool calls: ClientsInterface / ClientInterface
+ * - Chrome driver: CdpWebFetcher
+ * - readable page content: WebFetchInterface
+ *
+ * @see \Switon\Core\WebFetcherInterface
+ * @see \Switon\McpClient\ClientsInterface
+ * @see \Switon\McpClient\ClientInterface
+ * @see \Switon\WebFetcher\CdpWebFetcher
+ * @see \Switon\Search\WebFetchInterface
  */
+#[AiEntry('playwright-fetch', 'mcp-fetch')]
 class McpWebFetcher implements WebFetcherInterface
 {
     #[Autowired] protected ClientsInterface $clients;
@@ -61,6 +68,15 @@ class McpWebFetcher implements WebFetcherInterface
     /** Empty uses `~/.switon/playwright/webfetcher.json`. */
     #[Autowired] protected string $stateFile = '';
 
+    /**
+     * Navigation and the selector wait or API request each receive the configured timeout.
+     * The browser returns decoded text alongside the original response headers.
+     * The MCP arguments can contain private browser state. Avoid recording them verbatim.
+     *
+     * @return array{status: int, headers: array<string, string>, body: string, engine: 'playwright'}
+     *
+     * @throws Exception If the client cannot be derived or the tool reports an error or unreadable response.
+     */
     public function fetch(
         string $url,
         string $method = 'GET',
@@ -124,7 +140,10 @@ class McpWebFetcher implements WebFetcherInterface
         );
     }
 
-    /** Asks the open headed browser, over MCP, to refresh the state file. A closed browser stays closed. */
+    /**
+     * A closed profile can reuse saved state. A failed refresh must stop the call
+     * before the background browser can act under an earlier account.
+     */
     protected function syncState(?callable $shouldAbort): void
     {
         if (!$this->headedBrowserOpen() || !$this->clients->has($this->server)) {
@@ -198,7 +217,13 @@ class McpWebFetcher implements WebFetcherInterface
         return '';
     }
 
-    /** @param array<string, mixed> $parameters */
+    /**
+     * Keep a launchable server definition in memory without sharing the interactive profile directory.
+     *
+     * @param array<string, mixed> $parameters
+     *
+     * @return array{command: string, args: list<string>, cwd?: string, env?: array<array-key, mixed>, readTimeout?: int|float}|null
+     */
     protected function derivedFrom(array $parameters): ?array
     {
         $command = $parameters['command'] ?? null;
@@ -368,42 +393,42 @@ class McpWebFetcher implements WebFetcherInterface
             try {
                 const page2 = await fresh.newPage();
                 try {
-                if (request.document) {
-                    const response = await page2.goto(request.url, { timeout: request.timeout, waitUntil: 'domcontentloaded' });
-                    if (request.ready) {
-                        await page2.waitForSelector(request.ready, { timeout: request.timeout });
+                    if (request.document) {
+                        const response = await page2.goto(request.url, { timeout: request.timeout, waitUntil: 'domcontentloaded' });
+                        if (request.ready) {
+                            await page2.waitForSelector(request.ready, { timeout: request.timeout });
+                        }
+                        const headers = response ? response.headers() : {};
+                        const mime = String(headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+                        const html = mime === '' || mime === 'text/html' || mime === 'application/xhtml+xml';
+                        return {
+                            status: response ? response.status() : 0,
+                            headers,
+                            body: !response || html ? await page2.content() : await response.text(),
+                        };
                     }
-                    const headers = response ? response.headers() : {};
-                    const mime = String(headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-                    const html = mime === '' || mime === 'text/html' || mime === 'application/xhtml+xml';
-                    return {
-                        status: response ? response.status() : 0,
-                        headers,
-                        body: !response || html ? await page2.content() : await response.text(),
-                    };
-                }
-                await page2.goto(request.origin || 'about:blank', { timeout: request.timeout, waitUntil: 'domcontentloaded' });
-                if (request.referer) {
-                    await page2.setExtraHTTPHeaders({ Referer: request.referer });
-                }
-                return await page2.evaluate(async ({ url, method, headers, body, timeout }) => {
-                    const response = await fetch(url, {
-                        method,
-                        headers,
-                        body: body == null ? undefined : body,
-                        credentials: 'include',
-                        signal: AbortSignal.timeout(timeout),
+                    await page2.goto(request.origin || 'about:blank', { timeout: request.timeout, waitUntil: 'domcontentloaded' });
+                    if (request.referer) {
+                        await page2.setExtraHTTPHeaders({ Referer: request.referer });
+                    }
+                    return await page2.evaluate(async ({ url, method, headers, body, timeout }) => {
+                        const response = await fetch(url, {
+                            method,
+                            headers,
+                            body: body == null ? undefined : body,
+                            credentials: 'include',
+                            signal: AbortSignal.timeout(timeout),
+                        });
+                        const out = {};
+                        response.headers.forEach((value, name) => { out[name] = value; });
+                        return { status: response.status, headers: out, body: await response.text() };
+                    }, {
+                        url: request.url,
+                        method: request.method,
+                        headers: request.headers,
+                        body: request.body,
+                        timeout: request.timeout,
                     });
-                    const out = {};
-                    response.headers.forEach((value, name) => { out[name] = value; });
-                    return { status: response.status, headers: out, body: await response.text() };
-                }, {
-                    url: request.url,
-                    method: request.method,
-                    headers: request.headers,
-                    body: request.body,
-                    timeout: request.timeout,
-                });
                 } finally {
                     await page2.close();
                 }
@@ -428,7 +453,10 @@ class McpWebFetcher implements WebFetcherInterface
         JS;
     }
 
-    /** Writes session cookies back onto the open profile with a ten-year expiry. */
+    /**
+     * Preserve local login continuity across browser restarts. This changes the open
+     * profile before export and cannot extend the website's own session lifetime.
+     */
     protected function promoteSessions(): string
     {
         return <<<'JS'

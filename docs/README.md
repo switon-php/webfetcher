@@ -1,78 +1,101 @@
 # WebFetcher Package {#webfetcher-package}
 
-`switon/webfetcher` fetches one raw browser response through `Switon\Core\WebFetcherInterface`. Choose it when the call needs a rendered page, site cookies, or a browser `fetch`, and the caller should not depend on Chrome or Playwright. Plain HTTP stays on `Switon\HttpClient\HttpClientInterface`.
+Use `switon/webfetcher` when a page needs JavaScript or an API expects a browser session. The application chooses what to request. The installed driver handles the browser. Use `Switon\HttpClient\HttpClientInterface` for direct HTTP, or `switon/search` to extract readable text from HTML.
 
 **Key features:**
 
-- **One response:** `status`, `headers`, and `body`. Browser engines also set `engine` to `cdp` or `playwright`.
-- **Chrome first:** `switon/cdp` selects headless Chrome.
-- **Playwright otherwise:** `switon/mcp-client` calls `browser_run_code_unsafe` on the headless MCP server `playwright-webfetcher`.
-- **Call options:** `origin` carries a site's cookies, `ready` waits for a rendered selector, `timeout` and `should_abort` bound the call.
+- Read a rendered document after waiting for an element.
+- Send an API request from a page on the same site.
+- Inspect the response before deciding whether to parse it, retry or request sign-in.
 
 ## Installation {#installation}
 
-**Requirements:** PHP 8.3+, and either `switon/cdp` or `switon/mcp-client`.
+Use PHP 8.3+ and install one driver with the package.
 
 ```bash
-composer require switon/webfetcher
+composer require switon/webfetcher switon/cdp
 ```
 
-With Chrome installed, the provider binds `Switon\WebFetcher\CdpWebFetcher`. Without it, and with `switon/mcp-client`, the provider binds `Switon\WebFetcher\McpWebFetcher`. `$server` defaults to `playwright`, and the headless id is that name plus `-webfetcher`. A fetch that finds that id missing copies the headed client's `command`, `env`, and `readTimeout`, then its other args after `--headless`, `--isolated`, and `--storage-state=~/.switon/playwright/webfetcher.json`. `--user-data-dir` stays on the headed profile. The copy stays in memory and is not written to `mcp.yml`. The next fetch adds it again after `discover()` drops it. An open headed browser is that profile's `--user-data-dir` `SingletonLock` symlink, or its `lockfile` on Windows.
+For Playwright instead, install `switon/webfetcher` with `switon/mcp-client` and configure a [Playwright MCP server](faq.md#add-playwright).
 
 ## Quick Start {#quick-start}
 
-Inject `Switon\Core\WebFetcherInterface` and read the body.
+Suppose a catalog loads its products after the initial HTML arrives. Pass a selector for a product card, not the surrounding page shell.
 
 ```php
 use Switon\Core\Attribute\Autowired;
 use Switon\Core\WebFetcherInterface;
 
-class PageReader
+class CatalogReader
 {
-    #[Autowired] protected WebFetcherInterface $webFetcher;
+    #[Autowired] protected WebFetcherInterface $fetcher;
 
-    public function html(string $url): string
+    public function page(string $url): array
     {
-        return $this->webFetcher->fetch($url)['body'];
+        return $this->fetcher->fetch($url, options: [
+            WebFetcherInterface::READY => 'article.product',
+            WebFetcherInterface::TIMEOUT => 10,
+        ]);
     }
 }
 ```
 
-A bare `GET` with no headers, body, or `origin` reads the document. Pass `origin` when `$url` is an API on that site. See [Call shape](#call-shape).
+Call `page()` with the catalog URL. Both adapters return `status` (integer), `headers` (string map), `body` (string) and `engine` (`cdp` or `playwright`). Check the status and look for the expected content. A sign-in page can also return HTTP 200.
 
 ## Core Concepts {#core-concepts}
 
-### Driver {#driver}
+### Which driver runs? {#driver}
 
-The provider picks one implementation at registration.
+The provider chooses a binding for `Switon\Core\WebFetcherInterface` when it registers.
 
-- `switon/cdp` is installed: headless Chrome.
-- It is not, and `switon/mcp-client` is installed: Playwright through the MCP server id `playwright-webfetcher`.
-- Neither is installed: `Switon\Core\WebFetcherInterface` stays unbound.
+| Available packages | Binding |
+| --- | --- |
+| `switon/cdp`, with or without MCP | `Switon\WebFetcher\CdpWebFetcher` |
+| Only `switon/mcp-client` among the two drivers | `Switon\WebFetcher\McpWebFetcher` |
+| Neither | This package leaves the interface unbound |
 
-Chrome is preferred when both packages are installed. The Playwright server id is `{profile}-webfetcher`, so the default profile `playwright` yields `playwright-webfetcher`.
+The choice depends on PHP classes being available. It does not test whether Chrome can launch or retry a failed Chrome request through Playwright.
 
-### Call shape {#call-shape}
+### Am I reading a document or calling an API? {#call-shape}
 
-`fetch($url, $method, $headers, $body, $options)` returns one response. `$headers` go with the request. A `Referer` applies to this call only. `$body` is the payload for `POST`, `PUT`, and `PATCH`.
+A `GET` with no headers, a `null` body and no `origin` opens the URL as a document. The `ready` selector applies only here. Adding even one header, providing a body, setting `origin` or changing the method switches to an in-page request.
 
-A bare `GET` with no headers, body, or `origin` opens the URL as a document. On the Playwright path, HTML and a response with no content type come back as the rendered DOM. Any other type comes back as the response body, so markdown, plain text, and JSON are the bytes the server sent. Any other call opens `origin` when it is set, otherwise `about:blank`, then issues the request from that page. `ready` waits for a CSS selector before a document is captured. It does not apply to the in-page request.
+| Request | Chrome via CDP | Playwright via MCP |
+| --- | --- | --- |
+| HTML document | Rendered DOM | Rendered DOM |
+| JSON or plain-text document | Browser document, possibly an HTML wrapper | Response text for an explicit non-HTML content type |
+| In-page request | Response text | Response text |
 
-`timeout` is a number of seconds. On the Playwright path, a missing or non-positive value is 30 seconds, and that budget covers navigation, the ready selector, and the in-page request. `should_abort` is polled while the call runs; `true` abandons it.
+Playwright treats a missing document content type as HTML. Both drivers return browser-decoded text. The response headers may still name the original charset, so do not transcode the body again based on that header.
 
-### Playwright login {#playwright-login}
+For an API, open the site first with `ORIGIN`. For example, inside the same service, given a site root in `$siteUrl` and a same-site endpoint in `$apiUrl`, use the following call.
 
-`playwright` stays headed and keeps the login profile. `playwright-webfetcher` is the headless copy: `--isolated`, so it does not open that profile, plus the storage-state file. When that browser is already open, a fetch asks it over MCP to write session cookies back with a ten-year expiry and save `storageState` to `~/.switon/playwright/webfetcher.json`, leaving the window open. A closed window is not started. The headless browser then reads that file. The next search reads the same file when the window is closed.
+```php
+$response = $this->fetcher->fetch($apiUrl, options: [
+    WebFetcherInterface::ORIGIN => $siteUrl,
+]);
+```
 
-A `playwright-webfetcher` entry already in the file is used as written. With no `playwright` command to copy, the error tells you to add that headed server.
+The browser runs the request from that page. Without `origin`, an in-page request starts from `about:blank`. Browser restrictions still apply. Inspect `status` before decoding `body`.
+
+### What happens to a login? {#playwright-login}
+
+**Chrome.** The visible and background CDP services use separate profiles by default. Signing in to one does not sign the other in. See [CDP browser profiles](https://github.com/switon-php/cdp/blob/main/docs/README.md#two-chromes).
+
+**Playwright.** The visible browser owns the interactive login. Background calls use fresh, isolated contexts initialized from saved browser state. An open profile refreshes that state before the request. An explicit export error or cancellation stops the call. A closed profile leaves the last saved copy in use. A new context does not guarantee an anonymous request. See [login continuity and its limits](design.md#core-choice).
+
+### How long can a call take? {#timing}
+
+`TIMEOUT` is in seconds. A missing or non-positive value uses Chrome’s configured timeout or 30 seconds for Playwright. Navigation, selector waiting and API requests can each consume a separate timeout. The setting is not a wall-clock deadline for the entire call.
+
+`SHOULD_ABORT` accepts a callback returning `true` to request cancellation. Drivers check it at different points. An operation already in progress can take time to stop.
 
 ## Keep in Mind {#keep-in-mind}
 
-- Install `switon/cdp` or `switon/mcp-client`. The interface is not bound when both are absent.
-- A same-site API needs `origin`. A bare `GET` of that URL is a document read.
-- Curl, proxy, and user agent belong to `Switon\HttpClient\HttpClientInterface`, not this package.
+- An HTTP error can be a valid response. Driver failures can throw before a response exists.
+- Keep browser profiles and saved state private to their owner. Exclude browser state and raw MCP arguments from logs and traces.
 
 ## Next {#next}
 
-- **To debug driver choice and failed fetches:** [FAQ](faq.md#webfetcher-faq)
-- **To understand the trade-offs:** [Design Rationale](design.md#design-rationale)
+- [FAQ](faq.md#webfetcher-faq) — Diagnose driver selection, missing content and sign-in problems.
+- [Design rationale](design.md#design-rationale) — Understand the browser and login lifetimes.

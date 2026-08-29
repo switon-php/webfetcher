@@ -15,7 +15,8 @@ use function interface_exists;
  * Binds {@see WebFetcherInterface} to one fetch implementation.
  *
  * `switon/cdp` selects {@see CdpWebFetcher}. Otherwise `switon/mcp-client`
- * selects {@see McpWebFetcher}. Callers inject the core interface.
+ * selects {@see McpWebFetcher}. With neither package, the binding is left untouched.
+ * Selection happens at registration. A failed request never switches drivers.
  */
 class ServiceProvider implements ServiceProviderInterface
 {

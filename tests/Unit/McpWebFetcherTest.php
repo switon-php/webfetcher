@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Switon\WebFetcher\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Switon\Core\WebFetcherInterface;
 use Switon\McpClient\ClientInterface;
@@ -146,6 +147,37 @@ class McpWebFetcherTest extends TestCase
         $this->assertIsString($fetchCode);
         $this->assertStringContainsString('z_c0', $fetchCode);
         unlink($stateFile);
+    }
+
+    #[TestWith([['error' => 'export failed']])]
+    #[TestWith([['error' => 'cancelled', 'cancelled' => true]])]
+    public function testFailedSyncStopsBeforeBackgroundFetch(array $failure): void
+    {
+        $headed = $this->createMock(ClientInterface::class);
+        $headed->expects($this->once())->method('callTool')->willReturn($failure);
+        $background = $this->createMock(ClientInterface::class);
+        $background->expects($this->never())->method('callTool');
+        $clients = $this->createStub(ClientsInterface::class);
+        $clients->method('has')->willReturn(true);
+        $clients->method('get')->willReturnCallback(
+            static fn (string $id): ClientInterface => $id === 'playwright' ? $headed : $background,
+        );
+
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('state');
+        $this->fetcher($clients, true)->fetch('https://example.com/');
+    }
+
+    public function testCancelledFetchSkipsServerSetup(): void
+    {
+        $clients = $this->createMock(ClientsInterface::class);
+        $clients->expects($this->never())->method('has');
+
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('cancelled');
+        $this->fetcher($clients)->fetch('https://example.com/', options: [
+            WebFetcherInterface::SHOULD_ABORT => static fn (): bool => true,
+        ]);
     }
 
     public function testMissingServerTellsHowToAddIt(): void

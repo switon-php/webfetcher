@@ -9,6 +9,7 @@ use Switon\Core\Path;
 use Switon\Core\WebFetcherInterface;
 use Switon\McpClient\ClientsInterface;
 
+use function array_key_exists;
 use function array_values;
 use function dirname;
 use function file_get_contents;
@@ -65,11 +66,18 @@ class McpWebFetcher implements WebFetcherInterface
         ?string $body = null,
         array $options = [],
     ): array {
-        $this->ensureServer();
-
         $shouldAbort = $options[WebFetcherInterface::SHOULD_ABORT] ?? null;
         $shouldAbort = is_callable($shouldAbort) ? $shouldAbort : null;
+        if ($shouldAbort !== null && $shouldAbort()) {
+            Exception::raise('Playwright fetch cancelled.');
+        }
+
+        $this->ensureServer();
         $this->syncState($shouldAbort);
+        if ($shouldAbort !== null && $shouldAbort()) {
+            Exception::raise('Playwright fetch cancelled.');
+        }
+
         $code = $this->code($url, $method, $headers, $body, $options);
         $result = $this->call($code, $shouldAbort);
         if (is_array($result) && isset($result['error'])) {
@@ -122,16 +130,22 @@ class McpWebFetcher implements WebFetcherInterface
         }
 
         $dir = dirname($this->stateFile());
-        if (!is_dir($dir) && !mkdir($dir, 0700, true) && !is_dir($dir)) {
-            return;
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+            Exception::raise('Cannot create the Playwright state directory.');
         }
 
-        $this->clients->get($this->server)->callTool(
+        $result = $this->clients->get($this->server)->callTool(
             'browser_run_code_unsafe',
             ['code' => $this->syncStateCode($this->stateFile())],
             $shouldAbort,
             false,
         );
+        if (is_array($result) && ($result['cancelled'] ?? false) === true) {
+            Exception::raise('Playwright state refresh cancelled.');
+        }
+        if (is_array($result) && array_key_exists('error', $result)) {
+            Exception::raise('Playwright state refresh failed.');
+        }
     }
 
     /**

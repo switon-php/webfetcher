@@ -33,6 +33,19 @@ class McpWebFetcherTest extends TestCase
         );
     }
 
+    public function testWrappedResultWithWindowsLineEndings(): void
+    {
+        $client = $this->createStub(ClientInterface::class);
+        $client->method('callTool')->willReturn("### Result\r\n{\"status\":200,\"body\":\"a\\r\\nb\"}\r\n### Details\r\n");
+        $clients = $this->createStub(ClientsInterface::class);
+        $clients->method('has')->willReturnCallback(static fn (string $id): bool => $id === 'playwright-webfetcher');
+        $clients->method('get')->willReturn($client);
+
+        $result = $this->fetcher($clients)->fetch('https://example.com/a');
+
+        $this->assertSame("a\r\nb", $result['body']);
+    }
+
     public function testRefererIsSeparatedFromFetchHeadersRegardlessOfCase(): void
     {
         $code = $this->script('/api', headers: ['REFERER' => 'https://example.com/', 'X-Page' => '2']);

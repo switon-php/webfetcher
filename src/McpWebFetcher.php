@@ -25,6 +25,7 @@ use function is_string;
 use function json_decode;
 use function json_encode;
 use function mkdir;
+use function str_replace;
 use function str_starts_with;
 use function strcasecmp;
 use function strpos;
@@ -302,6 +303,7 @@ class McpWebFetcher implements WebFetcherInterface
     /** @return array<string, mixed>|null */
     protected function decode(string $result): ?array
     {
+        $result = str_replace("\r\n", "\n", $result);
         $payload = $result;
         $start = strpos($result, "### Result\n");
         if ($start !== false) {

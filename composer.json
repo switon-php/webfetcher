@@ -36,7 +36,7 @@
   },
   "suggest": {
     "switon/cdp": "Headless Chrome fetch. Preferred when this package is installed.",
-    "switon/mcp-client": "Playwright fetch through the MCP server named playwright, used when switon/cdp is not installed."
+    "switon/mcp-client": "Playwright fetch through a headless copy of the playwright MCP server, used when switon/cdp is not installed."
   },
   "config": {
     "allow-plugins": {

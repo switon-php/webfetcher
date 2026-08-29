@@ -8,7 +8,7 @@ Browser fetch of one raw response for application code that should not choose be
 
 - **One fetch contract:** inject `Switon\Core\WebFetcherInterface` and read `status`, `headers`, and `body`.
 - **Chrome when present:** `switon/cdp` selects headless Chrome.
-- **Playwright otherwise:** `switon/mcp-client` calls the `playwright` MCP server.
+- **Playwright otherwise:** `switon/mcp-client` calls `{profile}-webfetcher` (`playwright-webfetcher` when the profile is `playwright`), copied from that profile when the derived id is absent.
 - **Browser options:** `origin`, `ready`, `timeout`, and `should_abort` travel with the call.
 
 ## Installation

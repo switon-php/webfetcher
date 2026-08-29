@@ -12,7 +12,7 @@ Short answers for driver choice, Playwright setup, and failed fetches.
 
 ### How do I fetch one page? {#fetch-one-page}
 
-Inject `Switon\Core\WebFetcherInterface` and call `fetch()`. A bare `GET` returns the document body. See [Quick Start](README.md#quick-start).
+Inject `Switon\Core\WebFetcherInterface` and call `fetch()`. A bare `GET` on the Playwright path returns the rendered DOM for HTML, and the response body for every other type. See [Quick Start](README.md#quick-start).
 
 ### When do I pass `origin` or `ready`? {#origin-and-ready}
 
@@ -22,13 +22,7 @@ Pass `origin` when the URL is an API that should carry that site's cookies. Pass
 
 ### How do I add the Playwright server? {#add-playwright}
 
-The default server id is `playwright` in `~/.switon/mcp.yml`. From an installed app:
-
-```bash
-bash bin/console mcp-client:add playwright -- npx -y @playwright/mcp@latest
-```
-
-Retry the fetch after the entry is registered.
+Add the headed server named by `$server` (`playwright` by default). The headless id is that name plus `-webfetcher`. A fetch that finds that id missing copies the headed client's `command`, `env`, `readTimeout`, and other args, and launches the copy with `--headless`, `--isolated`, and `--storage-state=~/.switon/playwright/webfetcher.json`. `--user-data-dir` stays on the headed profile. An entry already stored under the derived id is kept. The copy is not written back to `~/.switon/mcp.yml`. `discover()` drops it, and the next fetch adds it again.
 
 ### What if the error names a different server id? {#custom-server-id}
 
@@ -36,7 +30,7 @@ Retry the fetch after the entry is registered.
 
 ### Does a persistent browser profile work? {#persistent-profile}
 
-Yes. A persistent context has no separate browser, so the fetch opens a new page in the current context, reads the response, and closes that page. See [Playwright login](README.md#playwright-login).
+Yes. The headed `playwright` server keeps the profile. A fetch copies `storageState` to `~/.switon/playwright/webfetcher.json` while that window is open, and `playwright-webfetcher` reads the file. A later search uses the same file. See [Playwright login](README.md#playwright-login).
 
 ## Behavior {#behavior}
 

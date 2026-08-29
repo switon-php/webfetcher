@@ -32,8 +32,8 @@ The framework needs one fetch boundary for a raw browser response.
 The provider selects the engine once.
 
 - **Chrome** handles the call when `switon/cdp` is installed.
-- **Playwright** handles it otherwise, through the `playwright` server in `~/.switon/mcp.yml`.
-- **A bare GET** is a document read. Any other call runs from `origin`, or from `about:blank`.
+- **Playwright** handles it otherwise, through the headless id `{profile}-webfetcher` (`playwright-webfetcher` when the profile is `playwright`). That profile is copied in memory when the derived id is absent.
+- **A bare GET** is a document read. On the Playwright path, HTML is the rendered DOM and every other content type is the response body. Any other call runs from `origin`, or from `about:blank`.
 
 That keeps the call site on `fetch()` and leaves engine setup in package installation.
 
@@ -50,5 +50,5 @@ The package does not absorb curl.
 One call returns one response.
 
 - **Options** are the four keys on `Switon\Core\WebFetcherInterface`: `origin`, `ready`, `timeout`, and `should_abort`.
-- **Login state** stays in the browser profile. Playwright copies it into a fresh context, or reuses the current context when the profile is persistent.
-- **The next step** for a missing Playwright server is the `mcp-client:add` command in the error, not a second fetch API.
+- **Login state** stays in the headed Playwright profile. A fetch saves `storageState` while that browser is open, and the headless `playwright-webfetcher` server reads the file.
+- **The next step** for a missing Playwright server is to add the headed profile entry. The headless copy is not a second fetch API and is not written into `mcp.yml`.

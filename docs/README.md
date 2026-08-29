@@ -6,7 +6,7 @@
 
 - **One response:** `status`, `headers`, and `body`. Browser engines also set `engine` to `cdp` or `playwright`.
 - **Chrome first:** `switon/cdp` selects headless Chrome.
-- **Playwright otherwise:** `switon/mcp-client` calls `browser_run_code_unsafe` on the MCP server `playwright`.
+- **Playwright otherwise:** `switon/mcp-client` calls `browser_run_code_unsafe` on the headless MCP server `playwright-webfetcher`.
 - **Call options:** `origin` carries a site's cookies, `ready` waits for a rendered selector, `timeout` and `should_abort` bound the call.
 
 ## Installation {#installation}
@@ -17,7 +17,7 @@
 composer require switon/webfetcher
 ```
 
-With Chrome installed, the provider binds `Switon\WebFetcher\CdpWebFetcher`. Without it, and with `switon/mcp-client`, the provider binds `Switon\WebFetcher\McpWebFetcher`. The Playwright server is the `playwright` entry in `~/.switon/mcp.yml`.
+With Chrome installed, the provider binds `Switon\WebFetcher\CdpWebFetcher`. Without it, and with `switon/mcp-client`, the provider binds `Switon\WebFetcher\McpWebFetcher`. `$server` defaults to `playwright`, and the headless id is that name plus `-webfetcher`. A fetch that finds that id missing copies the headed client's `command`, `env`, and `readTimeout`, then its other args after `--headless`, `--isolated`, and `--storage-state=~/.switon/playwright/webfetcher.json`. `--user-data-dir` stays on the headed profile. The copy stays in memory and is not written to `mcp.yml`. The next fetch adds it again after `discover()` drops it. An open headed browser is that profile's `--user-data-dir` `SingletonLock` symlink, or its `lockfile` on Windows.
 
 ## Quick Start {#quick-start}
 
@@ -47,28 +47,24 @@ A bare `GET` with no headers, body, or `origin` reads the document. Pass `origin
 The provider picks one implementation at registration.
 
 - `switon/cdp` is installed: headless Chrome.
-- It is not, and `switon/mcp-client` is installed: Playwright through the MCP server id `playwright`.
+- It is not, and `switon/mcp-client` is installed: Playwright through the MCP server id `playwright-webfetcher`.
 - Neither is installed: `Switon\Core\WebFetcherInterface` stays unbound.
 
-Chrome is preferred when both packages are installed. The Playwright server id defaults to `playwright` on `Switon\WebFetcher\McpWebFetcher`.
+Chrome is preferred when both packages are installed. The Playwright server id is `{profile}-webfetcher`, so the default profile `playwright` yields `playwright-webfetcher`.
 
 ### Call shape {#call-shape}
 
 `fetch($url, $method, $headers, $body, $options)` returns one response. `$headers` go with the request. A `Referer` applies to this call only. `$body` is the payload for `POST`, `PUT`, and `PATCH`.
 
-A bare `GET` with no headers, body, or `origin` opens the URL as a document. Any other call opens `origin` when it is set, otherwise `about:blank`, then issues the request from that page. `ready` waits for a CSS selector before a document is captured. It does not apply to the in-page request.
+A bare `GET` with no headers, body, or `origin` opens the URL as a document. On the Playwright path, HTML and a response with no content type come back as the rendered DOM. Any other type comes back as the response body, so markdown, plain text, and JSON are the bytes the server sent. Any other call opens `origin` when it is set, otherwise `about:blank`, then issues the request from that page. `ready` waits for a CSS selector before a document is captured. It does not apply to the in-page request.
 
 `timeout` is a number of seconds. On the Playwright path, a missing or non-positive value is 30 seconds, and that budget covers navigation, the ready selector, and the in-page request. `should_abort` is polled while the call runs; `true` abandons it.
 
 ### Playwright login {#playwright-login}
 
-A Playwright fetch copies the server's current login into a new browser context. A persistent context has no separate browser, so the fetch uses a new page in the current context instead. Either way the call does not navigate the server's existing page.
+`playwright` stays headed and keeps the login profile. `playwright-webfetcher` is the headless copy: `--isolated`, so it does not open that profile, plus the storage-state file. When that browser is already open, a fetch asks it over MCP to write session cookies back with a ten-year expiry and save `storageState` to `~/.switon/playwright/webfetcher.json`, leaving the window open. A closed window is not started. The headless browser then reads that file. The next search reads the same file when the window is closed.
 
-If the server id is missing from `~/.switon/mcp.yml`, the error tells you to add it:
-
-```bash
-bash bin/console mcp-client:add playwright -- npx -y @playwright/mcp@latest
-```
+A `playwright-webfetcher` entry already in the file is used as written. With no `playwright` command to copy, the error tells you to add that headed server.
 
 ## Keep in Mind {#keep-in-mind}
 
